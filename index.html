@@ -83,7 +83,7 @@ button:disabled { opacity: .7; cursor: default; }
   <div class="actions">
     <button id="save">Save video</button>
     <button id="again">Replay</button>
-    <button id="sound" aria-pressed="true">Sound on</button>
+    <button id="sound" aria-pressed="true">Music on</button>
     <button id="close">Back</button>
   </div>
 </dialog>
@@ -737,7 +737,7 @@ const tunes = {};
 const tuneFor = film => tunes[film] ??= compose(film).catch(error => { console.warn('The music could not be made', error); return null; });
 // People hear the files in music/: phones play them like any song, even with an iPhone's silent switch on.
 // The composed copy above is only for saved videos.
-const songs = Object.fromEntries(Object.keys(SCORES).map(film => [film, Object.assign(new Audio(`music/${film}.mp3`), { preload: 'auto' })]));
+const songs = Object.fromEntries(Object.keys(SCORES).map(film => [film, Object.assign(new Audio(`music/${film}.mp3?v=2`), { preload: 'auto' })]));
 let song = null, blocked = false, loud = true, audio = null, tape = null, music = null;
 
 function hush() {
@@ -746,7 +746,7 @@ function hush() {
 }
 function labelSound() {
   const button = $('#sound');
-  button.textContent = blocked ? 'Tap for sound' : loud ? 'Sound on' : 'Sound off';
+  button.textContent = blocked ? 'Tap for music' : loud ? 'Music on' : 'Music off';
   button.setAttribute('aria-pressed', String(loud && !blocked));
 }
 // Must run straight from the tap: phones refuse sound that starts later.
@@ -757,8 +757,10 @@ async function sing(film) {
   const started = mine.play().then(() => true, error => { console.warn('The music did not start', error); return song !== mine; });
   // On a slow connection the film starts anyway, and the music joins it in the right place.
   const ready = await Promise.race([started, new Promise(done => setTimeout(done, 4000, 'late'))]);
-  if (ready === 'late') started.then(ok => { if (song !== mine) return; blocked = !ok; labelSound(); if (ok && playing) mine.currentTime = (performance.now() - begun) / 1000; });
+  if (ready === 'late') started.then(ok => { if (song !== mine) return; blocked = !ok; if (ok && playing) mine.currentTime = (performance.now() - begun) / 1000; labelSound(); });
   blocked = ready === false; labelSound();
+  // Only claim the music is on if it is really moving.
+  setTimeout(() => { if (song === mine && mine.currentTime < .3) { blocked = true; labelSound(); } }, 2500);
 }
 
 // ---------- page ----------
