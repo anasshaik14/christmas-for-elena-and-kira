@@ -735,23 +735,30 @@ async function compose(film) {
 }
 const tunes = {};
 const tuneFor = film => tunes[film] ??= compose(film).catch(error => { console.warn('The music could not be made', error); return null; });
-let audio = null, speakers = null, tape = null, music = null, loud = true;
+// People hear the files in music/: phones play them like any song, even with an iPhone's silent switch on.
+// The composed copy above is only for saved videos.
+const songs = Object.fromEntries(Object.keys(SCORES).map(film => [film, Object.assign(new Audio(`music/${film}.mp3`), { preload: 'auto' })]));
+let song = null, blocked = false, loud = true, audio = null, tape = null, music = null;
 
-function hush() { if (music) { music.stop(); music.disconnect(); music = null; } }
+function hush() {
+  if (song) { song.pause(); song = null; }
+  if (music) { music.stop(); music.disconnect(); music = null; }
+}
+function labelSound() {
+  const button = $('#sound');
+  button.textContent = blocked ? 'Tap for sound' : loud ? 'Sound on' : 'Sound off';
+  button.setAttribute('aria-pressed', String(loud && !blocked));
+}
+// Must run straight from the tap: phones refuse sound that starts later.
 async function sing(film) {
   hush();
-  // Made straight after the tap, which phones require before they allow sound.
-  if (!audio) {
-    audio = new AudioContext(); speakers = audio.createGain(); tape = audio.createMediaStreamDestination();
-    speakers.gain.value = loud ? 1 : 0; speakers.connect(audio.destination);
-  }
-  audio.resume();
-  const buffer = await tuneFor(film);
-  if (!buffer || !dialog.open) return;
-  hush();
-  music = audio.createBufferSource(); music.buffer = buffer;
-  music.connect(speakers); music.connect(tape); // Saved films keep the music even when the page is muted.
-  music.start();
+  const mine = song = songs[film];
+  mine.muted = !loud; mine.currentTime = 0;
+  const started = mine.play().then(() => true, error => { console.warn('The music did not start', error); return song !== mine; });
+  // On a slow connection the film starts anyway, and the music joins it in the right place.
+  const ready = await Promise.race([started, new Promise(done => setTimeout(done, 4000, 'late'))]);
+  if (ready === 'late') started.then(ok => { if (song !== mine) return; blocked = !ok; labelSound(); if (ok && playing) mine.currentTime = (performance.now() - begun) / 1000; });
+  blocked = ready === false; labelSound();
 }
 
 // ---------- page ----------
@@ -765,7 +772,8 @@ let begun = 0, playing = null, turn = 0, painted = 0, recorder = null;
 
 async function play() {
   const film = chosen();
-  await Promise.all([sing(film), lettersReady]);
+  const sound = sing(film); // Before anything is awaited, so it still counts as part of the tap
+  await Promise.all([sound, lettersReady]);
   if (!dialog.open) return;
   playing = film; begun = performance.now();
   $('#ready').textContent = `${WISHES[playing].title}, ${NAME}`;
@@ -831,11 +839,11 @@ for (const { el } of cards) {
 $('.main').addEventListener('click', () => { dialog.showModal(); play(); });
 again.addEventListener('click', play);
 closeButton.addEventListener('click', () => dialog.close());
-$('#sound').addEventListener('click', event => {
+$('#sound').addEventListener('click', () => {
+  if (blocked) { loud = true; play(); return; }
   loud = !loud;
-  if (speakers) speakers.gain.value = loud ? 1 : 0;
-  event.target.textContent = loud ? 'Sound on' : 'Sound off';
-  event.target.setAttribute('aria-pressed', String(loud));
+  if (song) song.muted = !loud;
+  labelSound();
 });
 dialog.addEventListener('close', () => { if (dialog.open) return; hush(); playing = null; if (recorder?.state === 'recording') { recorder.cancelled = true; recorder.stop(); } });
 
@@ -843,9 +851,15 @@ save.addEventListener('click', async () => {
   const type = window.MediaRecorder && player.captureStream && ['video/mp4;codecs=avc1.42E028,mp4a.40.2', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm'].find(x => MediaRecorder.isTypeSupported(x));
   if (!type) { save.textContent = 'Saving needs Chrome or Edge'; return; }
   save.disabled = again.disabled = true;
+  save.textContent = 'Getting ready…';
+  if (!audio) { audio = new AudioContext(); tape = audio.createMediaStreamDestination(); }
+  audio.resume();
+  const score = await tuneFor(chosen());
+  if (!dialog.open) { save.disabled = again.disabled = false; save.textContent = 'Save video'; return; }
   await play();
   const filmed = playing;
-  if (!dialog.open) { save.disabled = again.disabled = false; return; }
+  if (!dialog.open) { save.disabled = again.disabled = false; save.textContent = 'Save video'; return; }
+  if (score) { music = audio.createBufferSource(); music.buffer = score; music.connect(tape); music.start(); }
   const parts = [], stream = player.captureStream(30);
   if (tape) stream.addTrack(tape.stream.getAudioTracks()[0].clone());
   recorder = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: 7e6, audioBitsPerSecond: 160e3 });
@@ -882,8 +896,6 @@ if (still.matches) lettersReady.then(() => { for (const card of cards) render(ca
 drawSnow(0);
 addEventListener('resize', () => still.matches && drawSnow(0));
 requestAnimationFrame(tick);
-// Get the tunes ready one at a time, so each film starts at once.
-(async () => { for (const { film } of cards) await tuneFor(film); })();
 </script>
 </body>
 </html>
